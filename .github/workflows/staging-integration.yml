@@ -47,18 +47,39 @@ jobs:
       # the SAT is scoped to. Falls back to "cli-smoke" in the test if unset.
       SPEC0_SMOKE_TEAM: ${{ vars.SPEC0_SMOKE_TEAM }}
     steps:
+      # Stage is asleep by default: skip green with a notice only on Railway's
+      # 404 Application not found signature; other health failures fail.
+      - name: Stage asleep preflight
+        id: stage-preflight
+        run: |
+          BODY="$(curl -sS -w '\n%{http_code}' --max-time 15 "$SPEC0_API_URL/actuator/health" || true)"
+          CODE="$(printf '%s' "$BODY" | tail -n1)"
+          if [ "$CODE" = "404" ] && printf '%s' "$BODY" | grep -q 'Application not found'; then
+            echo "::notice::Stage is asleep (Railway Application not found) - skipping staging integration tests; tests did not run."
+            echo "### Stage asleep, skipped - tests did not run" >> "$GITHUB_STEP_SUMMARY"
+            echo "asleep=true" >> "$GITHUB_OUTPUT"
+          elif [ "$CODE" != "200" ]; then
+            echo "Stage health check failed with HTTP $CODE"
+            printf '%s\n' "$BODY"
+            exit 1
+          fi
       - uses: actions/checkout@v7
+        if: steps.stage-preflight.outputs.asleep != 'true'
 
       - uses: actions/setup-node@v7
+        if: steps.stage-preflight.outputs.asleep != 'true'
         with:
           node-version: "24"
           cache: "npm"
 
       - name: Install
+        if: steps.stage-preflight.outputs.asleep != 'true'
         run: npm ci
 
       - name: Build
+        if: steps.stage-preflight.outputs.asleep != 'true'
         run: npm run build
 
       - name: Integration tests (live staging)
+        if: steps.stage-preflight.outputs.asleep != 'true'
         run: npm run test:integration
